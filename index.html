@@ -1,0 +1,727 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <title>Receipt of Memories: VS Code Live Test</title>
+  
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.0/p5.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
+  
+  <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-database.js"></script>
+
+  <style>
+    /* =========================================
+       1. 기본 브라우저 및 캔버스 설정
+    ========================================= */
+    body { 
+      margin: 0; 
+      padding: 0; 
+      overflow: hidden; 
+      background-color: #1e1e1e; 
+      display: flex; 
+      justify-content: center; 
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; 
+    }
+    
+    canvas { 
+      display: block; 
+    }
+
+    /* =========================================
+       2. 아날로그 노이즈 텍스처 (GPU 하드웨어 가속)
+    ========================================= */
+    #noise-overlay {
+      position: fixed; 
+      top: 0; 
+      left: 0; 
+      width: 100vw; 
+      height: 100vh;
+      pointer-events: none; 
+      z-index: 10; 
+      background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 400 400' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noiseFilter'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noiseFilter)' opacity='0.08'/%3E%3C/svg%3E");
+      transform: translateZ(0);
+      will-change: transform;
+    }
+
+    /* =========================================
+       3. 메인 화면 플로팅 UI (글래스모피즘)
+    ========================================= */
+    #ui-container { 
+      position: absolute; 
+      top: 50px; 
+      width: 100%; 
+      text-align: center; 
+      pointer-events: none; 
+      z-index: 100; 
+      display: flex; 
+      flex-direction: column; 
+      align-items: center; 
+      gap: 18px; 
+    }
+    
+    #guestbook-input { 
+      pointer-events: auto; 
+      width: 320px; 
+      padding: 16px 28px; 
+      font-size: 15px; 
+      font-weight: 500;
+      color: #333;
+      border: 1px solid rgba(255, 255, 255, 0.4); 
+      border-radius: 40px; 
+      outline: none; 
+      background: rgba(255, 255, 255, 0.85); 
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      box-shadow: 0 8px 32px rgba(0,0,0,0.15); 
+      transition: all 0.4s cubic-bezier(0.25, 1, 0.5, 1); 
+    }
+    
+    #guestbook-input::placeholder { 
+      color: #888; 
+      font-weight: 400; 
+    }
+    
+    #guestbook-input:focus { 
+      width: 420px; 
+      background: rgba(255, 255, 255, 1); 
+      box-shadow: 0 12px 40px rgba(0,0,0,0.25); 
+    }
+    
+    .btn-group { 
+      pointer-events: auto; 
+      display: flex; 
+      gap: 12px; 
+    }
+    
+    .control-btn { 
+      padding: 12px 24px; 
+      font-size: 13px; 
+      font-weight: 600; 
+      letter-spacing: 0.5px; 
+      color: #e0e0e0; 
+      border: 1px solid rgba(255, 255, 255, 0.15); 
+      border-radius: 30px; 
+      cursor: pointer; 
+      background: rgba(40, 40, 40, 0.6); 
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px); 
+      box-shadow: 0 4px 15px rgba(0,0,0,0.2); 
+      transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1); 
+    }
+    
+    .control-btn:hover { 
+      background: rgba(255, 255, 255, 0.95); 
+      color: #111; 
+      transform: translateY(-2px); 
+      box-shadow: 0 8px 20px rgba(0,0,0,0.3); 
+    }
+    
+    .control-btn.danger:hover { 
+      background: #e74c3c; 
+      color: #fff; 
+      border-color: #e74c3c; 
+    }
+    
+    /* =========================================
+       4. 우측 기록 보관함 슬라이드 패널
+    ========================================= */
+    #history-panel { 
+      position: absolute; 
+      top: 0; 
+      right: -420px; 
+      width: 380px; 
+      height: 100vh; 
+      background-color: #fbfbfb; 
+      box-shadow: -10px 0 30px rgba(0,0,0,0.4); 
+      z-index: 200; 
+      transition: right 0.5s cubic-bezier(0.2, 0.8, 0.2, 1); 
+      display: flex; 
+      flex-direction: column; 
+    }
+    
+    #history-panel.open { 
+      right: 0; 
+    }
+    
+    #history-header { 
+      position: absolute; 
+      top: 15px; 
+      right: 15px; 
+      z-index: 210; 
+      display: flex; 
+      flex-direction: column; 
+      align-items: center; 
+      gap: 10px; 
+    }
+    
+    #btn-close-history, #btn-info { 
+      background: rgba(255,255,255,0.85); 
+      backdrop-filter: blur(5px); 
+      border: 1px solid #ddd; 
+      font-size: 16px; 
+      cursor: pointer; 
+      color: #333; 
+      width: 36px; 
+      height: 36px; 
+      border-radius: 50%; 
+      display: flex; 
+      justify-content: center; 
+      align-items: center; 
+      box-shadow: 0 4px 10px rgba(0,0,0,0.08); 
+      transition: all 0.2s ease;
+    }
+    
+    #btn-close-history:hover, #btn-info:hover { 
+      background: #fff; 
+      transform: scale(1.05); 
+    }
+
+    #history-img-header img, #history-img-footer img { 
+      width: 100%; 
+      display: block; 
+    }
+    
+    #history-img-header, #history-img-footer { 
+      width: 100%; 
+      flex-shrink: 0; 
+    }
+    
+    #history-list { 
+      flex: 1; 
+      overflow-y: auto; 
+      padding: 15px 25px; 
+      display: flex; 
+      flex-direction: column; 
+      gap: 15px; 
+    }
+    
+    #history-list::-webkit-scrollbar { width: 6px; }
+    #history-list::-webkit-scrollbar-track { background: transparent; }
+    #history-list::-webkit-scrollbar-thumb { background: #d1d1d1; border-radius: 4px; }
+    #history-list::-webkit-scrollbar-thumb:hover { background: #b0b0b0; }
+    
+    .history-item { 
+      background-color: #ffffff; 
+      border: 1px solid #eaeaea; 
+      padding: 18px; 
+      border-radius: 12px; 
+      color: #333; 
+      font-size: 14px; 
+      line-height: 1.6; 
+      word-break: break-all; 
+      box-shadow: 0 2px 8px rgba(0,0,0,0.03); 
+      transition: transform 0.2s ease, box-shadow 0.2s ease;
+    }
+    
+    .history-item:hover { 
+      transform: translateY(-2px); 
+      box-shadow: 0 6px 15px rgba(0,0,0,0.06); 
+    }
+    
+    .history-item-date { 
+      display: block; 
+      font-size: 11px; 
+      color: #999; 
+      margin-bottom: 8px; 
+      font-family: monospace; 
+      letter-spacing: 0.5px; 
+    }
+
+    /* =========================================
+       5. Information.png 이미지 팝업 모달
+    ========================================= */
+    #about-backdrop {
+      position: fixed; 
+      top: 0; 
+      left: 0; 
+      width: 100vw; 
+      height: 100vh; 
+      background: rgba(0,0,0,0.6); 
+      backdrop-filter: blur(4px); 
+      z-index: 300; 
+      opacity: 0; 
+      visibility: hidden; 
+      transition: all 0.4s ease;
+    }
+    
+    #about-backdrop.show { 
+      opacity: 1; 
+      visibility: visible; 
+    }
+    
+    #about-modal {
+      position: fixed; 
+      top: 50%; 
+      left: 50%; 
+      transform: translate(-50%, -45%) scale(0.95); 
+      width: 550px; 
+      max-width: 90vw; 
+      z-index: 310; 
+      opacity: 0; 
+      visibility: hidden; 
+      transition: all 0.4s cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
+    
+    #about-modal.show { 
+      opacity: 1; 
+      visibility: visible; 
+      transform: translate(-50%, -50%) scale(1); 
+    }
+    
+    #about-modal img { 
+      width: 100%; 
+      display: block; 
+      border-radius: 16px; 
+      box-shadow: 0 20px 50px rgba(0,0,0,0.4); 
+    }
+    
+    #btn-close-about {
+      position: absolute; 
+      top: -15px; 
+      right: -15px; 
+      background: #ffffff; 
+      border: 1px solid #ccc; 
+      font-size: 18px; 
+      cursor: pointer; 
+      color: #333; 
+      width: 38px; 
+      height: 38px; 
+      border-radius: 50%; 
+      display: flex; 
+      justify-content: center; 
+      align-items: center; 
+      box-shadow: 0 4px 12px rgba(0,0,0,0.2); 
+      z-index: 320; 
+      transition: transform 0.2s ease;
+    }
+    
+    #btn-close-about:hover { 
+      transform: scale(1.1); 
+    }
+  </style>
+</head>
+<body>
+
+  <div id="noise-overlay"></div>
+
+  <div id="ui-container">
+    <input type="text" id="guestbook-input" placeholder="당신의 행복했던 기억을 남겨주세요..." autocomplete="off">
+    <div class="btn-group">
+      <button class="control-btn danger" id="btn-clear">화면 비우기</button>
+      <button class="control-btn" id="btn-history">기록 보관함</button>
+    </div>
+  </div>
+
+  <div id="history-panel">
+    <div id="history-header">
+      <button id="btn-close-history">✕</button>
+      <button id="btn-info">💡</button>
+    </div>
+    <div id="history-img-header">
+      <img src="history_top.png">
+    </div>
+    <div id="history-list"></div>
+    <div id="history-img-footer">
+      <img src="history_bot.png">
+    </div>
+  </div>
+
+  <div id="about-backdrop"></div>
+  <div id="about-modal">
+    <button id="btn-close-about">✕</button>
+    <img src="Information.png">
+  </div>
+
+  <script>
+    // ==============================================================
+    // 💡 [매우 중요] 발급받으신 Firebase 설정값 7줄을 덮어쓰세요!
+    // ==============================================================
+    const firebaseConfig = {
+     apiKey: "AIzaSyDCTHoN7W5n-YvOKtfdRidkzRrturVHmE8",
+     authDomain: "prototype1-juan.firebaseapp.com",
+     projectId: "prototype1-juan",
+     storageBucket: "prototype1-juan.firebasestorage.app",
+     messagingSenderId: "306836819677",
+     appId: "1:306836819677:web:68b12f63c465ed2f4bd534",
+     measurementId: "G-5WSCN3FW66"
+    };
+    
+    // 파이어베이스 초기화
+    let isFirebaseReady = false;
+    let memoriesRef;
+    
+    if (firebaseConfig.apiKey !== "여기에_값을_넣으세요") {
+      firebase.initializeApp(firebaseConfig);
+      const db = firebase.database();
+      memoriesRef = db.ref('memories');
+      isFirebaseReady = true;
+    }
+
+    // 마우스 우클릭 방지
+    document.addEventListener('contextmenu', event => event.preventDefault());
+
+    // 물리 엔진 변수 설정
+    const Engine = Matter.Engine;
+    const World = Matter.World;
+    const Bodies = Matter.Bodies;
+    const Mouse = Matter.Mouse;
+    const MouseConstraint = Matter.MouseConstraint;
+    const Body = Matter.Body;
+    
+    let engine;
+    let world;
+    let mConstraint;
+    let receipts = []; 
+    let receiptTypes = []; 
+    let walls = []; 
+    let particles = [];
+    
+    const visualWidth = 240; 
+    const physWidth = 200; 
+    
+    // 20개 제한
+    const MAX_RECEIPTS = 20; 
+    
+    let img1, img2, img3, img4;
+    let historyListDOM, historyPanel;
+
+    // 1. 사전 이미지 로드
+    function preload() {
+      img1 = loadImage('receipt.png');
+      img2 = loadImage('receipt2.png');
+      img3 = loadImage('receipt3.png');
+      img4 = loadImage('receipt4.png'); 
+    }
+
+    // 2. 초기 셋업 로직
+    function setup() {
+      let canvas = createCanvas(windowWidth, windowHeight);
+      
+      historyListDOM = document.getElementById('history-list');
+      historyPanel = document.getElementById('history-panel');
+
+      // 영수증 타입 설정 (오프셋 및 비율)
+      receiptTypes.push({ img: img1, topRatio: 0.23, botRatio: 0.35, offsetY: 0 });
+      receiptTypes.push({ img: img2, topRatio: 0.16, botRatio: 0.48, offsetY: 0 });
+      receiptTypes.push({ img: img3, topRatio: 0.28, botRatio: 0.38, offsetY: 30 }); 
+      receiptTypes.push({ img: img4, topRatio: 0.28, botRatio: 0.40, offsetY: 15 });
+
+      for (let i = 0; i < receiptTypes.length; i++) {
+        let type = receiptTypes[i];
+        type.w = type.img.width; 
+        type.h = type.img.height;
+        type.topH = type.h * type.topRatio; 
+        type.botH = type.h * type.botRatio; 
+        type.midH = type.h - type.topH - type.botH;
+      }
+
+      // 물리 엔진 생성 (무중력)
+      engine = Engine.create(); 
+      world = engine.world; 
+      engine.gravity.y = 0;
+
+      // 300px 두께의 철벽 생성
+      createBoundaries();
+
+      // 마우스 상호작용 연결
+      let mouse = Mouse.create(canvas.elt); 
+      mouse.pixelRatio = pixelDensity();
+      
+      mConstraint = MouseConstraint.create(engine, { 
+        mouse: mouse, 
+        constraint: { 
+          stiffness: 0.2, 
+          render: { visible: false } 
+        } 
+      });
+      World.add(world, mConstraint);
+
+      // 부유하는 먼지(입자) 세팅
+      for (let i = 0; i < 50; i++) {
+        particles.push({
+          x: random(width), 
+          y: random(height), 
+          r: random(1, 4),
+          speedX: random(-0.2, 0.2), 
+          speedY: random(-0.5, -0.1), 
+          alpha: random(20, 100)
+        });
+      }
+
+      // ==============================================================
+      // 파이어베이스 실시간 데이터 연동
+      // ==============================================================
+      if (isFirebaseReady) {
+        memoriesRef.limitToLast(20).on('child_added', (snapshot) => {
+          let data = snapshot.val();
+          spawnReceipt(random(width * 0.15, width * 0.85), -100, data.text, data.timestamp);
+        });
+      } else {
+        // 서버 연결이 안 되어 있을 때 로컬 테스트용 더미 데이터
+        let dummyMemories = [
+          "야근 끝나고 지친 몸 이끌고 나갔는데, 골목 어귀에서 마주친 친구들과 고민 없이 들어간 단골 치킨집. 갓 나온 바삭한 치킨에 얼음장처럼 차가운 생맥주 첫 입을 넘기던 그 짜릿한 순간! 하루의 스트레스가 싹 씻겨 내려가는 기분이었다.", 
+          "며칠 내내 우중충하게 쏟아지던 비가 그치고, 창문을 열었더니 코끝을 스치는 짙고 상쾌한 흙내음. 무심코 올려다본 맑게 갠 파란 하늘 한가운데, 선명하게 걸려있던 거대한 일곱 빛깔 무지개를 보며 나도 모르게 미소 지었던 나른한 오후.", 
+          "알람을 맞추지 않고 느지막이 일어난 토요일 아침. 따뜻한 이불속에서 꼼짝도 하지 않은 채, 귤을 까먹으며 평소 아껴두고 미뤄뒀던 영화 시리즈를 하루 종일 정주행했던, 가장 완벽하고 기분 좋게 게을렀던 나만의 온전한 휴식 시간.",
+          "매일 걷던 출퇴근길 대신 일부러 돌아가 본 낯선 골목길. 우연히 이끌려 들어간 조그만 동네 카페에서, 고등학생 때 친구와 이어폰을 나눠 끼며 매일 듣던 그 시절의 노래가 흘러나와 잠시 걸음을 멈추고 멍하니 추억에 잠겼던 찰나의 시간.",
+          "모니터를 뚫어져라 쳐다보며 며칠 밤낮으로 날 괴롭히던 지독한 에러 코드. 수백 번의 새로고침과 구글링 끝에 마침내 원인을 찾아내고, 내가 의도한 대로 완벽하게 화면이 돌아가던 그 순간의 엄청난 희열! 이 짜릿한 맛에 계속 밤새워 작업하는 거지."
+        ];
+        for (let i = 0; i < dummyMemories.length; i++) {
+          setTimeout(() => { 
+            spawnReceipt(random(width * 0.15, width * 0.85), -100, dummyMemories[i]); 
+          }, i * 400 + 600);
+        }
+      }
+
+      // 입력 이벤트 (엔터 키)
+      document.getElementById('guestbook-input').addEventListener('keypress', (e) => {
+        if (e.key === 'Enter' && e.target.value.trim() !== '') {
+          let msg = e.target.value.trim();
+          if (isFirebaseReady) {
+            memoriesRef.push({ text: msg, timestamp: Date.now() });
+          } else {
+            spawnReceipt(random(width * 0.15, width * 0.85), -100, msg, Date.now());
+          }
+          e.target.value = '';
+        }
+      });
+
+      // 내 화면 정리하기
+      document.getElementById('btn-clear').addEventListener('click', () => {
+        for (let i = 0; i < receipts.length; i++) {
+          World.remove(world, receipts[i].body);
+        }
+        receipts = []; 
+      });
+      
+      // UI 버튼 이벤트 (보관함 및 모달)
+      document.getElementById('btn-history').addEventListener('click', () => {
+        historyPanel.classList.add('open');
+      });
+      
+      document.getElementById('btn-close-history').addEventListener('click', () => {
+        historyPanel.classList.remove('open');
+      });
+
+      const aboutBackdrop = document.getElementById('about-backdrop');
+      const aboutModal = document.getElementById('about-modal');
+      
+      document.getElementById('btn-info').addEventListener('click', () => {
+        aboutBackdrop.classList.add('show'); 
+        aboutModal.classList.add('show');
+      });
+      
+      document.getElementById('btn-close-about').addEventListener('click', () => {
+        aboutBackdrop.classList.remove('show'); 
+        aboutModal.classList.remove('show');
+      });
+      
+      aboutBackdrop.addEventListener('click', () => {
+        aboutBackdrop.classList.remove('show'); 
+        aboutModal.classList.remove('show');
+      });
+    }
+
+    // 화면 밖으로 나가는 것을 막는 벽 생성
+    function createBoundaries() {
+      if (walls.length > 0) {
+        World.remove(world, walls);
+      }
+      
+      let t = 300; 
+      walls = [
+        Bodies.rectangle(width/2, -t/2, width + t*2, t, { isStatic: true }),
+        Bodies.rectangle(width/2, height + t/2, width + t*2, t, { isStatic: true }),
+        Bodies.rectangle(-t/2, height/2, t, height + t*2, { isStatic: true }),
+        Bodies.rectangle(width + t/2, height/2, t, height + t*2, { isStatic: true })
+      ];
+      
+      World.add(world, walls);
+    }
+
+    // 창 크기 변경 시 벽 재생성
+    function windowResized() { 
+      resizeCanvas(windowWidth, windowHeight); 
+      createBoundaries(); 
+    }
+
+    // 영수증 생성 함수
+    function spawnReceipt(x, y, message, timestamp) {
+      let formattedText = "";
+      
+      // 22글자 줄바꿈으로 변경
+      for (let i = 0; i < message.length; i += 22) {
+        formattedText += message.substring(i, i + 22) + "\n";
+      }
+      formattedText = formattedText.trim();
+
+      let typeIndex = floor(random(receiptTypes.length));
+      let rType = receiptTypes[typeIndex];
+      
+      // 22로 변경
+      let lines = ceil(message.length / 22); 
+      let visualMidH = max(40, (lines * 20) + 40 + rType.offsetY); 
+      
+      let drawTopH = Math.round(rType.topH * (visualWidth / rType.w));
+      let drawBotH = Math.round(rType.botH * (visualWidth / rType.w));
+      let visualTotalH = drawTopH + visualMidH + drawBotH;
+
+      // 유령 물리 엔진 세팅
+      let body = Bodies.rectangle(x, y, physWidth, visualTotalH * 0.8, { 
+        frictionAir: 0.1, 
+        restitution: 0.1, 
+        angle: random(-PI, PI), 
+        collisionFilter: { group: -1 } 
+      });
+      
+      Body.setVelocity(body, { x: random(-5, 5), y: random(-5, 5) });
+      World.add(world, body);
+      
+      receipts.push({ 
+        body: body, 
+        formattedText: formattedText, 
+        alpha: 255, 
+        scale: 2.5, 
+        typeIndex: typeIndex, 
+        vMidH: visualMidH, 
+        vTotalH: visualTotalH, 
+        drawTopH: drawTopH, 
+        drawBotH: drawBotH, 
+        isFading: false 
+      });
+      
+      let now = timestamp ? new Date(timestamp) : new Date();
+      let itemDiv = document.createElement('div');
+      itemDiv.className = 'history-item';
+      itemDiv.innerHTML = `<span class="history-item-date">${now.toLocaleDateString()} ${now.toLocaleTimeString()}</span>${message}`;
+      historyListDOM.prepend(itemDiv);
+    }
+
+    // 렌더링 루프
+    function draw() {
+      background('#1e1e1e');
+      
+      // ✨ 마우스를 따라다니는 스포트라이트 조명 효과 (밝기 0.08 -> 0.15 상향)
+      push();
+      let grad = drawingContext.createRadialGradient(mouseX, mouseY, 0, mouseX, mouseY, width * 0.35);
+      grad.addColorStop(0, 'rgba(255, 255, 255, 0.15)');
+      grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      drawingContext.fillStyle = grad;
+      noStroke(); 
+      rectMode(CORNER); 
+      rect(0, 0, width, height);
+      pop();
+
+      // 기억의 부유 입자 렌더링
+      push();
+      noStroke();
+      for (let p of particles) {
+        fill(255, 255, 255, p.alpha); 
+        ellipse(p.x, p.y, p.r);
+        
+        p.x += p.speedX; 
+        p.y += p.speedY;
+        
+        if (p.y < -10) p.y = height + 10;
+        if (p.x < -10) p.x = width + 10;
+        if (p.x > width + 10) p.x = -10;
+      }
+      pop();
+
+      Engine.update(engine);
+
+      // (수정 반영) 20개 초과 시 페이드아웃
+      let activeReceipts = receipts.filter(r => !r.isFading);
+      if (activeReceipts.length > MAX_RECEIPTS) {
+        for (let r of receipts) { 
+          if (!r.isFading) { 
+            r.isFading = true; 
+            break; 
+          } 
+        }
+      }
+
+      // 잡은 영수증 맨 위로
+      if (mConstraint.body) {
+        let grabbedBody = mConstraint.body;
+        let index = receipts.findIndex(r => r.body === grabbedBody);
+        if (index !== -1) {
+          let grabbedReceipt = receipts.splice(index, 1)[0];
+          receipts.push(grabbedReceipt); 
+        }
+      }
+
+      imageMode(CENTER);
+      
+      for (let i = 0; i < receipts.length; i++) {
+        let r = receipts[i];
+        let pos = r.body.position;
+        
+        if (r.scale > 1.0) {
+          r.scale += (1.0 - r.scale) * 0.1;
+        }
+        
+        if (r.isFading) {
+          r.alpha -= 5; 
+        }
+
+        push();
+        translate(pos.x, pos.y); 
+        rotate(r.body.angle); 
+        scale(r.scale);
+
+        let totalH = r.vTotalH;
+
+        // 보이지 않는 투명판으로 그림자 처리
+        push();
+        drawingContext.shadowOffsetX = map(r.scale, 1, 2.5, 4, 15);
+        drawingContext.shadowOffsetY = map(r.scale, 1, 2.5, 4, 15);
+        drawingContext.shadowBlur = map(r.scale, 1, 2.5, 10, 25);
+        drawingContext.shadowColor = `rgba(0, 0, 0, ${map(r.alpha, 0, 255, 0, 0.3)})`;
+        
+        fill(0, 0, 0, 0); 
+        noStroke(); 
+        rectMode(CENTER); 
+        rect(0, 0, visualWidth - 2, totalH - 2); 
+        pop();
+
+        // 투명도 100%일 때 불필요한 틴트 연산 생략
+        if (r.alpha >= 255) {
+          noTint();
+        } else {
+          tint(255, max(0, r.alpha));
+        }
+
+        let rType = receiptTypes[r.typeIndex];
+        
+        // 3단계 영수증 이미지 조립
+        image(rType.img, 0, -totalH/2 + r.drawTopH/2, visualWidth, r.drawTopH, 0, 0, rType.w, rType.topH);
+        image(rType.img, 0, -totalH/2 + r.drawTopH + r.vMidH/2, visualWidth, r.vMidH + 2, 0, rType.topH, rType.w, rType.midH);
+        image(rType.img, 0, totalH/2 - r.drawBotH/2, visualWidth, r.drawBotH, 0, rType.topH + rType.midH, rType.w, rType.botH);
+
+        noTint();
+        
+        // 텍스트 인쇄
+        fill(35, max(0, r.alpha)); 
+        noStroke(); 
+        textAlign(CENTER, TOP); 
+        textStyle(BOLD); 
+        textSize(13); 
+        textLeading(20);
+        
+        text(r.formattedText, 0, (-totalH / 2) + r.drawTopH + 20 + rType.offsetY);
+        
+        pop();
+      }
+
+      // 증발 완료 시 배열에서 삭제
+      for (let i = receipts.length - 1; i >= 0; i--) {
+        if (receipts[i].alpha <= 0) {
+          World.remove(world, receipts[i].body);
+          receipts.splice(i, 1);
+        }
+      }
+    }
+  </script>
+</body>
+</html>
